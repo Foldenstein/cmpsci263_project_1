@@ -1,5 +1,5 @@
 import { useParams } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react"; // Added useCallback
 import { db, auth } from "./firebase.js"; 
 import { collection, query, where, doc, getDocs, getDoc, setDoc, serverTimestamp, orderBy } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
@@ -18,7 +18,7 @@ function ItemReview() {
     // rating system
     const [rating, setRating] = useState(5);
 
-    // get current user;s info
+    // get current user's info
     useEffect(() => {
         const unsubscribe = onAuthStateChanged(auth, (user) => {
             setCurrentUser(user);
@@ -26,11 +26,10 @@ function ItemReview() {
         return () => unsubscribe();
     }, []);
 
-    // find all reviews for the menu item
-    const fetchReviews = async () => {
+    // 1. FIXED: Wrapped in useCallback to prevent ESLint warnings
+    const fetchReviews = useCallback(async () => {
         try {
             const reviewsRef = collection(db, "review");
-            // query for the database to find all records with the current menuItem name and order it by newest to oldest
             const q = query(
                 reviewsRef, 
                 where("menuItem", "==", displayItemName),
@@ -43,32 +42,28 @@ function ItemReview() {
             }));
             setReviews(reviewsList);
         } catch (error) {
-            alert("Fetching review error")
+            console.error("Fetching review error:", error);
         }
-    };
+    }, [displayItemName]); // Function only changes if displayItemName changes
 
-    // use when itemName changese
+    // 2. FIXED: Added fetchReviews to the dependency array
     useEffect(() => {
         fetchReviews();
-    }, [itemName]);
+    }, [fetchReviews]);
 
     // adding new review
     const handleAddReview = async (e) => {
         e.preventDefault();
         if (!currentUser) {
-            return alert("Must be log in to leave a review");
+            return alert("Must be logged in to leave a review");
         }
         try {
-            // fetch user info from userdb database
             const userDocRef = doc(db, "userdb", currentUser.uid);
             const userDoc = await getDoc(userDocRef);
             
-            // needed to put in user username into review
-            let username = userDoc.data().username;
+            let username = userDoc.exists() ? userDoc.data().username : "Anonymous";
 
-            // unique id base on user id and the menu item. important for replacement
             const customDocId = `${currentUser.uid}_${itemName}`;
-            // allows for replacement
             await setDoc(doc(db, "review", customDocId), {
                 userId: currentUser.uid,
                 username: username,
@@ -77,9 +72,8 @@ function ItemReview() {
                 menuItem: displayItemName,
                 dateMade: serverTimestamp()
             });
-            // clear text box for new review
+
             setNewReview("");
-            // display new reivew along with old
             fetchReviews();
         } catch (error) {
             alert("Error when adding reviews");
@@ -101,19 +95,28 @@ function ItemReview() {
                             <option value="1">★</option>
                         </select>
                     </div>
-                    <textarea value={newReview} onChange={(e) => setNewReview(e.target.value)} placeholder="What are your thoughts about this item" required/>
+                    <textarea 
+                        value={newReview} 
+                        onChange={(e) => setNewReview(e.target.value)} 
+                        placeholder="What are your thoughts about this item?" 
+                        required
+                    />
                     <button type="submit">Submit Review</button>
                 </form>
             </div>
             <div className="review-list">
                 <h3>Customer Reviews</h3>
-                {reviews.length > 0 ? (reviews.map((rev) => (
-                    <div className="customer-review">
-                        <p><b>Username: {rev.username}</b> <small>({rev.dateMade?.toDate().toLocaleDateString()})</small></p>
-                        <p>Rating: {"★".repeat(rev.rating)}</p>
-                        <p>{rev.review}</p>
-                    </div>
-                ))) : (<p>No Reviews Currently</p>)}
+                {reviews.length > 0 ? (
+                    reviews.map((rev) => (
+                        <div key={rev.id} className="customer-review">
+                            <p><b>Username: {rev.username}</b> <small>({rev.dateMade?.toDate().toLocaleDateString()})</small></p>
+                            <p>Rating: {"★".repeat(rev.rating)}</p>
+                            <p>{rev.review}</p>
+                        </div>
+                    ))
+                ) : (
+                    <p>No Reviews Currently</p>
+                )}
             </div>
         </div>
     );
